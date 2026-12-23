@@ -7,6 +7,7 @@ import time
 from contextlib import nullcontext
 from typing import Any, Dict, List, Optional
 
+from agent_reach.backends import ego
 from agent_reach.channels.base import Action, Channel
 
 from . import state
@@ -220,6 +221,8 @@ def run_action(
 
     public_only = only_backend == public_web.BACKEND and bool(action.public_web)
     backends = [b for b in action.backends if only_backend in (None, b[0]) or public_only]
+    if only_backend is None and backends and backends[0][0] == "ego" and not ego.available():
+        backends = backends[1:]
     if not backends:
         return envelope(channel=channel.name, action=action_name, elapsed_ms=elapsed(),
                         error=ReachError(BAD_INPUT, f"no backend named '{only_backend}'"))
@@ -232,7 +235,8 @@ def run_action(
         if limited:
             raise ReachError(RATE_LIMITED, limited["message"],
                              hint=f"Wait {limited['retry_after_seconds']} seconds before retrying this channel.")
-        public_first = bool(action.public_web) and only_backend is None and not _channel_added(channel)
+        public_first = (bool(action.public_web) and only_backend is None
+                        and backends[0][0] != "ego" and not _channel_added(channel))
         if public_first or public_only:
             budget = clock.remaining() if public_only else min(public_web.MAX_SECONDS, clock.remaining() / 2)
             public = public_web.attempt(channel, action, clean, timeout=budget)
@@ -244,7 +248,8 @@ def run_action(
             elif public_only:
                 raise ReachError(BAD_INPUT, "This input has no public web route; use a full supported URL")
         # Browser queries wait in line: a few per site and overall share the browser at once.
-        browser_action = any(b[0] in {"opencli", "boss-agent-cli"} for b in action.backends)
+        browser_action = (any(b[0] in {"opencli", "boss-agent-cli"} for b in action.backends)
+                          or backends[0][0] == "ego")
         lock = query_slot(channel.name, clock) if browser_action else nullcontext()
         with lock:
             limited = cooldown(channel.name)
