@@ -37,14 +37,14 @@ def _round(script, timeout):
     return proc.stdout + "\n" + proc.stderr
 
 
-def read(action, url, timeout, limit=1):
+def read(action, url, timeout, limit=1, site=None):
     if not available():
         raise ReachError(NEED_SETUP, "Ego CLI unavailable")
     if timeout <= 3:
         raise ReachError(TIMEOUT, "Insufficient time for Ego")
     deadline = time.monotonic() + timeout
     name = json.dumps("Reach-" + uuid.uuid4().hex)
-    args = json.dumps([action, url, limit])
+    args = json.dumps([action, url, limit] + ([site] if site else []))
     script = Path(__file__).with_suffix(".js").read_text(encoding="utf-8")
     try:
         output = _round(f"const name={name}, args={args};\n" + script, timeout - 2)
