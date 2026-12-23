@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""XiaoHongShu through upstream OpenCLI in the Reach-owned browser."""
+"""XiaoHongShu through optional Ego Lite or OpenCLI."""
 
+from agent_reach.backends import ego
 from agent_reach.backends.opencli import opencli_call, opencli_items
 from agent_reach.runtime.result import BAD_INPUT, NOT_FOUND, UPSTREAM_BROKEN, ReachError
 
@@ -34,7 +35,7 @@ class XiaoHongShuChannel(Channel):
                 Param("query", "what to search for"),
                 Param("limit", "max results", required=False, type=int, default=5),
             ),
-            (("opencli", "_opencli_search"),),
+            (("ego", "_ego_search"), ("opencli", "_opencli_search")),
             live_test={"query": "咖啡", "limit": 2},
             public_web=("xiaohongshu.com/explore/", "xiaohongshu.com/search_result/", "xhslink.com/"),
         ),
@@ -42,7 +43,7 @@ class XiaoHongShuChannel(Channel):
             "read",
             "Read a note (full link including xsec_token, as returned by search)",
             (Param("target", "full note link with xsec_token"),),
-            (("opencli", "_opencli_read"),),
+            (("ego", "_ego_read"), ("opencli", "_opencli_read")),
             public_web=("xiaohongshu.com/explore/", "xiaohongshu.com/search_result/", "xhslink.com/"),
         ),
         Action(
@@ -51,7 +52,7 @@ class XiaoHongShuChannel(Channel):
             (Param("target", "full note link with xsec_token"),
              Param("limit", "max top-level comments (1..50); loaded replies are included",
                    required=False, type=int, default=20)),
-            (("opencli", "_opencli_comments"),),
+            (("ego", "_ego_comments"), ("opencli", "_opencli_comments")),
             timeout=60,
         ),
     )
@@ -62,6 +63,11 @@ class XiaoHongShuChannel(Channel):
         return host_matches(url, "xiaohongshu.com", "xhslink.com")
 
     # ── unified entry backends ──
+
+    def _ego_search(self, *, query, limit, timeout):
+        from urllib.parse import quote
+
+        return ego.read("search", "https://www.xiaohongshu.com/search_result?keyword=" + quote(query, safe=""), timeout, limit)
 
     def _opencli_search(self, *, query: str, limit: int, timeout: float) -> list:
         rows = opencli_call(
@@ -75,6 +81,11 @@ class XiaoHongShuChannel(Channel):
                 "OpenCLI finished but returned no notes",
             )
         return items
+
+    def _ego_read(self, *, target, timeout):
+        if not self.can_handle(target.strip()) or not target.strip().startswith("https://"):
+            raise ReachError(BAD_INPUT, "Expected an HTTPS Xiaohongshu link")
+        return ego.read("read", target.strip(), timeout)
 
     def _opencli_read(self, *, target: str, timeout: float) -> list:
         from agent_reach.utils.url import host_matches
@@ -115,6 +126,9 @@ class XiaoHongShuChannel(Channel):
             raise ReachError(BAD_INPUT, "target must be a direct Xiaohongshu note URL") from None
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
             raise ReachError(BAD_INPUT, "limit must be between 1 and 50 top-level comments")
+
+    def _ego_comments(self, *, target, limit, timeout):
+        return ego.read("comments", target.strip(), timeout, limit)
 
     def _opencli_comments(self, *, target, limit, timeout):
         self._validate_comments(target, limit)

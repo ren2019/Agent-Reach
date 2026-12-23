@@ -123,3 +123,9 @@ def isolated_xueqiu_cookie_jar(monkeypatch):
     monkeypatch.setattr(xueqiu, "_cookies_initialized", False)
     yield
     xueqiu._cookie_jar.clear()
+
+
+@pytest.fixture(autouse=True)
+def isolated_ego(monkeypatch):
+    """Offline tests must never use an installed personal browser."""
+    monkeypatch.setattr("agent_reach.backends.ego.available", lambda: False)

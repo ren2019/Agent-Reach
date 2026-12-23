@@ -5,7 +5,7 @@ yt-dlp was REMOVED from this channel (live-verified 2026-06): bilibili's
 risk control 412-blocks yt-dlp's requests in every configuration we
 tried — latest version, direct, proxied, with warmed cookies — while
 bili-cli keeps working (search/hot/video detail without login) and
-OpenCLI covers subtitles through the browser session. yt-dlp remains the
+Ego Lite covers subtitles through the browser session. yt-dlp remains the
 YouTube backend; it just no longer serves bilibili.
 """
 
@@ -14,6 +14,7 @@ import re
 import urllib.request
 from typing import Any
 
+from agent_reach.backends import ego
 from agent_reach.runtime.result import (
     BAD_INPUT,
     NEED_LOGIN,
@@ -214,7 +215,7 @@ class BilibiliChannel(Channel):
             "subtitle",
             "Subtitle text of the first video part, when available (may need a Bilibili login)",
             (Param("target", "BV id or video link"),),
-            (("bili-cli", "_cli_subtitle"),),
+            (("ego", "_ego_subtitle"), ("bili-cli", "_cli_subtitle")),
             live_test={"target": "BV1GJ411x7h7"},
         ),
     )
@@ -247,6 +248,9 @@ class BilibiliChannel(Channel):
     def _api_hot(self, *, limit: int, timeout: float) -> list:
         data = _bili_api(f"/x/web-interface/popular?ps={limit}&pn=1", timeout)
         return [_api_video_item(v) for v in (data.get("list") or [])[:limit]]
+
+    def _ego_subtitle(self, *, target, timeout):
+        return ego.read("subtitle", "https://www.bilibili.com/video/" + _bvid(target, timeout), timeout)
 
     def _cli_subtitle(self, *, target: str, timeout: float) -> list:
         _reuse_subtitle_login(timeout)
