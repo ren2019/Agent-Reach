@@ -87,6 +87,7 @@ class TwitterChannel(Channel):
                 Param("limit", "max results", required=False, type=int, default=5),
             ),
             (("ego", "_ego_search"), ("opencli", "_opencli_search")),
+            timeout=60,
             live_test={"query": "openai", "limit": 2},
             public_web=("x.com/", "twitter.com/"),
         ),
@@ -105,6 +106,7 @@ class TwitterChannel(Channel):
                 Param("limit", "max tweets", required=False, type=int, default=5),
             ),
             (("ego", "_ego_tweets"), ("opencli", "_opencli_tweets")),
+            timeout=60,
         ),
         Action(
             "thread",

@@ -91,14 +91,19 @@ function redditExtract([action, url, limit]) {
     const title = node.getAttribute("post-title") ||
       firstText(node, ["a[slot='title']", "[slot='title']", "[data-testid='post-title']", "a[href*='/comments/']"]);
     if (!title) return null;
+    const authorText = firstText(node, ["[data-testid='search-author']", "a[href*='/user/']"]);
+    const authorLink = authorText.split("\n")[0].trim().replace(/^u\//, "");
+    const timeNode = node.querySelector("time");
+    const subMatch = [...node.querySelectorAll("a[href*='/r/']")]
+      .map(a => txt(a)).find(t => /^r\/[A-Za-z0-9_]{1,21}$/.test(t));
     return {
       url: "https://www.reddit.com" + postPath,
       title,
-      author: node.getAttribute("author") || firstText(node, ["a[href^='/user/']"]) || null,
-      published_at: node.getAttribute("created-timestamp") || null,
+      author: node.getAttribute("author") || authorLink || null,
+      published_at: node.getAttribute("created-timestamp") || (timeNode && timeNode.getAttribute("datetime")) || null,
       text: firstText(node, ["[slot='text-body']", "[data-testid='post-body']", ".md"]) || null,
       post_id: node.getAttribute("post-id") || node.getAttribute("id") || "",
-      subreddit: node.getAttribute("subreddit-prefixed-name") || null,
+      subreddit: node.getAttribute("subreddit-prefixed-name") || subMatch || null,
     };
   };
 
@@ -119,7 +124,7 @@ function redditExtract([action, url, limit]) {
       for (const node of document.querySelectorAll("shreddit-comment")) {
         const body = firstText(node, ["[slot='comment']", ".md"]);
         if (!body) continue;
-        const author = node.getAttribute("author") || firstText(node, ["a[href^='/user/']"]).replace(/^u\//, "") || null;
+        const author = node.getAttribute("author") || firstText(node, ["a[href*='/user/']"]).replace(/^u\//, "") || null;
         const link = redditUrl(node.getAttribute("permalink") || "");
         comments.push({author, text: body,
           url: link ? "https://www.reddit.com" + link.pathname : null});
@@ -280,7 +285,8 @@ function twitterExtract([action, url, limit]) {
       document.querySelector("iframe[src*='arkose'], iframe[src*='funcaptcha']")) {
     return {rows: [], gate: "PLATFORM_BLOCKED"};
   }
-  const mainText = txt(document.querySelector("main")) || txt(document.body);
+  const mainNode = document.querySelector("[data-testid='primaryColumn']") || document.querySelector("main");
+  const mainText = txt(mainNode) || txt(document.body);
   if (action !== "search" &&
       /this account doesn.t exist|sorry, that page doesn.t exist|this post doesn.t exist|hmm\.{3}this page doesn.t exist|account suspended/i.test(mainText)) {
     return {rows: [], gate: "NOT_FOUND"};
@@ -294,19 +300,30 @@ function twitterExtract([action, url, limit]) {
   return {rows: [], gate: null};
 }
 
+async function gotoDomContent(page, url) {
+  try {
+    await page.goto(url, {timeout: 15000, waitUntil: "domcontentloaded"});
+  } catch (err) {
+    if (!/timed out|timeout/i.test(String(err && err.message))) throw err;
+  }
+}
+
 async function redditRun(action, url, limit) {
   await page.cdp("Network.enable");
-  await page.goto(url, {timeout: 12000});
+  await gotoDomContent(page, url);
   try {
-    await page.waitForFunction(action => {
-      if (document.querySelector("shreddit-post")) return true;
-      if (action === "search" || action === "subreddit") {
-        if (document.querySelector("[data-testid='search-post-unit']")) return true;
+    await page.waitForFunction(([action, limit]) => {
+      if (action === "read") {
+        if (document.querySelector("shreddit-post")) return true;
+      } else {
+        const count = document.querySelectorAll("shreddit-post").length ||
+          document.querySelectorAll("[data-testid='search-post-unit']").length;
+        if (count >= Math.min(limit, 5)) return true;
       }
       if (/^\/(?:login|account\/login)(?:\/|$)/.test(location.pathname)) return true;
       return /blocked by network security|whoa there, pardner|this post was deleted/i
         .test((document.body && document.body.innerText) || "");
-    }, action, {timeout: 8000});
+    }, [action, limit], {timeout: 10000});
   } catch { /* Inspect the page for a gate even if content never appeared. */ }
   for (const {method, params} of await page.events()) {
     if (method !== "Network.responseReceived" || params.type !== "Document") continue;
@@ -321,16 +338,19 @@ async function redditRun(action, url, limit) {
 
 async function twitterRun(action, url, limit) {
   await page.cdp("Network.enable");
-  await page.goto(url, {timeout: 12000});
+  await gotoDomContent(page, url);
   try {
-    await page.waitForFunction(action => {
+    await page.waitForFunction(([action, limit]) => {
       if (/^\/(?:i\/flow\/login|login)(?:\/|$)/.test(location.pathname)) return true;
       if (action === "profile") {
         if (document.querySelector("[data-testid='UserName']")) return true;
-      } else if (document.querySelector("article[data-testid='tweet']")) return true;
-      const mainText = (document.querySelector("main") && document.querySelector("main").innerText) || "";
+      } else if (document.querySelectorAll("article[data-testid='tweet']").length >= Math.min(limit, 3)) {
+        return true;
+      }
+      const mainNode = document.querySelector("[data-testid='primaryColumn']") || document.querySelector("main");
+      const mainText = (mainNode && mainNode.innerText) || "";
       return /doesn.t exist|account suspended|no results for|something went wrong|rate limit/i.test(mainText);
-    }, action, {timeout: 9000});
+    }, [action, limit], {timeout: 20000});
   } catch { /* Inspect the page for a gate even if content never appeared. */ }
   for (const {method, params} of await page.events()) {
     if (method !== "Network.responseReceived" || params.type !== "Document") continue;
@@ -342,6 +362,28 @@ async function twitterRun(action, url, limit) {
   }
   const out = await page.evaluate(twitterExtract, [action, url, limit]);
   if (out.gate) throw Error(out.gate);
+  if (out.rows.length) return out.rows;
+  const ops = {search: ["SearchTimeline"], thread: ["TweetDetail"],
+    tweets: ["UserOriginalsTimeline", "UserTweets"], profile: ["UserByScreenName"]}[action] || [];
+  const events = await page.events();
+  for (const {method, params} of events) {
+    if (method !== "Network.responseReceived") continue;
+    let pathname = "";
+    try { pathname = new URL(params.response.url).pathname; } catch { continue; }
+    if (!pathname.includes("/graphql/") || !ops.some(op => pathname.endsWith("/" + op))) continue;
+    check(params.response.status);
+    if (params.response.status !== 200 && params.response.status !== 400) continue;
+    const data = await page.cdp("Network.getResponseBody", {requestId: params.requestId}).catch(() => null);
+    if (!data) continue;
+    let body = null;
+    try { body = JSON.parse(data.base64Encoded ? Buffer.from(data.body, "base64").toString() : data.body); } catch { continue; }
+    for (const err of (body && body.errors) || []) {
+      const msg = String((err && err.message) || "");
+      if ((err && err.code) === 88 || /rate limit/i.test(msg)) throw Error("RATE_LIMITED");
+      if ((err && err.code) === 32 || /could not authenticate/i.test(msg)) throw Error("NEED_LOGIN");
+      if (action === "profile" && /user has been suspended/i.test(msg)) throw Error("NOT_FOUND");
+    }
+  }
   return out.rows;
 }
 

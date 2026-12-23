@@ -112,26 +112,41 @@ function locFor(raw) {
 async function runFull(spec) {
   const doc = makeDoc(spec);
   const currentUrl = spec.landed_url || spec.url;
+  const sandbox = {document: doc, location: locFor(currentUrl), URL};
+  const runInPage = (fn, arg) => vm.runInNewContext("(" + fn.toString() + ")", sandbox)(arg);
   const mockPage = {
-    cdp: async () => ({}),
-    goto: async () => ({}),
+    cdp: async (method, params) => {
+      if (method === "Network.getResponseBody") {
+        const body = (spec.bodies || {})[params.requestId];
+        if (body === undefined) throw new Error("no body");
+        return {body, base64Encoded: false};
+      }
+      return {};
+    },
+    goto: async (url, opts) => {
+      if (spec.goto_error) throw new Error(spec.goto_error);
+      if (spec.args[3] && (!opts || opts.waitUntil !== "domcontentloaded")) {
+        throw new Error("expected domcontentloaded waitUntil");
+      }
+      return {};
+    },
     url: async () => currentUrl,
     title: async () => spec.title || "",
     events: async () => spec.events || [],
-    waitForFunction: async () => true,
-    evaluate: async (fn, arg) => {
-      const sandbox = {document: doc, location: locFor(currentUrl), URL};
-      return vm.runInNewContext("(" + fn.toString() + ")", sandbox)(arg);
+    waitForFunction: async (fn, arg) => {
+      runInPage(fn, arg);
+      return true;
     },
+    evaluate: runInPage,
   };
   const lines = [];
-  const sandbox = {
+  const scriptSandbox = {
     args: spec.args, name: "test-space", URL,
     console: {log: line => lines.push(String(line))},
     profiles: async () => [{id: "p-default", isDefault: true}],
     createTaskSpace: async () => ({page: () => mockPage}),
   };
-  await vm.runInNewContext("(async () => {\n" + source + "\n})()", sandbox);
+  await vm.runInNewContext("(async () => {\n" + source + "\n})()", scriptSandbox);
   const line = lines.find(l => l.startsWith("REACH:"));
   if (!line) throw new Error("No REACH line printed: " + lines.join("\n"));
   return JSON.parse(line.slice(6));
@@ -443,3 +458,117 @@ def test_ego_js_full_script_routing_and_status_checks(tmp_path):
     assert "error" not in out[4] and out[4]["rows"] == [
         {"title": "XHS note title", "text": "XHS note body", "url": "https://www.xiaohongshu.com/explore/abc"}
     ]
+
+
+def test_goto_load_timeout_after_commit_still_extracts_dom(tmp_path):
+    nav_err = ("PageNavigationTimeoutError: page.goto timed out after 15000ms waiting for load; "
+               "navigation committed at target with document.readyState=interactive")
+    cases = [
+        {
+            "full": True, "url": "https://www.reddit.com/search/?q=python&type=posts",
+            "goto_error": nav_err,
+            "args": ["search", "https://www.reddit.com/search/?q=python&type=posts", 3, "reddit"],
+            "children": [
+                E("shreddit-post", {"permalink": "/r/python/comments/p1/t/"},
+                  None,
+                  E("a", {"href": "https://www.reddit.com/user/realauthor/"}, "u/realauthor"),
+                  E("a", {"slot": "title", "href": "/r/python/comments/p1/t/"}, "Real post")),
+            ],
+        },
+        {
+            "full": True, "url": "https://x.com/OpenAI",
+            "goto_error": nav_err,
+            "args": ["profile", "https://x.com/OpenAI", 1, "twitter"],
+            "children": [
+                E("div", {"data-testid": "UserName"}, "OpenAI\n@OpenAI"),
+                E("div", {"data-testid": "UserDescription"}, "Bio"),
+            ],
+        },
+        {
+            "full": True, "url": "https://www.reddit.com/search/?q=python",
+            "goto_error": "Error: net::ERR_NAME_NOT_RESOLVED",
+            "args": ["search", "https://www.reddit.com/search/?q=python", 3, "reddit"],
+            "children": [],
+        },
+    ]
+    out = run_cases(tmp_path, cases)
+    assert "error" not in out[0]
+    assert out[0]["rows"][0]["author"] == "realauthor"
+    assert "error" not in out[1] and out[1]["rows"][0]["title"] == "OpenAI"
+    assert out[2] == {"error": "UNKNOWN"}
+
+
+def test_twitter_gate_text_ignores_sidebar_outside_primary_column(tmp_path):
+    out = run_cases(tmp_path, [
+        {
+            "site": "twitter", "url": "https://x.com/search?q=noresultterm",
+            "args": ["search", "https://x.com/search?q=noresultterm", 5],
+            "children": [
+                E("main", {}, None,
+                  E("div", {"data-testid": "primaryColumn"}, "No results for this query yet"),
+                  E("div", {"data-testid": "sidebarColumn"}, "Someone posted about rate limit or account suspended here")),
+            ],
+        },
+    ])
+    assert out[0] == {"rows": [], "gate": None}
+
+
+def test_reddit_sdui_search_post_unit_fields(tmp_path):
+    unit = E("div", {"data-testid": "search-post-unit"},
+             None,
+             E("span", {"data-testid": "search-author"}, "u/sd_author\n· 5h"),
+             E("time", {"datetime": "2026-12-22T10:00:00Z"}, "5h"),
+             E("a", {"href": "/r/Python/"}, "r/Python"),
+             E("a", {"href": "https://www.reddit.com/r/Python/comments/sdui1/hello/", "data-testid": "post-title"},
+               "SDUI post title"))
+    out = run_cases(tmp_path, [
+        {"site": "reddit", "url": "https://www.reddit.com/search/?q=python&type=posts",
+         "args": ["search", "https://www.reddit.com/search/?q=python&type=posts", 3],
+         "children": [unit]},
+    ])
+    rows = out[0]["rows"]
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["title"] == "SDUI post title"
+    assert r["url"] == "https://www.reddit.com/r/Python/comments/sdui1/"
+    assert r["author"] == "sd_author"
+    assert r["published_at"] == "2026-12-22T10:00:00Z"
+    assert r["raw"]["subreddit"] == "r/Python"
+    assert r["raw"]["content_scope"] == "search_results"
+
+
+def test_twitter_graphql_errors_classified_only_for_primary_op_and_no_rows(tmp_path):
+    search_url = "https://x.com/search?q=openai"
+    base_case = {
+        "full": True, "url": search_url,
+        "args": ["search", search_url, 3, "twitter"],
+        "children": [E("main", {}, None, E("div", {"data-testid": "primaryColumn"}, "Something went wrong. Try reloading."))],
+    }
+    gql = "https://x.com/i/api/graphql/abc123/"
+
+    def ev(rid, op, status):
+        return [{"method": "Network.responseReceived",
+                 "params": {"type": "XHR", "requestId": rid,
+                            "response": {"url": gql + op, "status": status, "mimeType": "application/json"}}}]
+
+    cases = [
+        {**base_case, "events": ev("r1", "SearchTimeline", 429)},
+        {**base_case, "events": ev("r1", "SearchTimeline", 200),
+         "bodies": {"r1": json.dumps({"errors": [{"code": 88, "message": "Rate limit exceeded"}]})}},
+        {**base_case, "events": ev("r1", "SearchTimeline", 200),
+         "bodies": {"r1": json.dumps({"errors": [{"code": 32, "message": "Could not authenticate you"}]})}},
+        {**base_case, "events": ev("r1", "SearchTimeline", 200),
+         "bodies": {"r1": json.dumps({"errors": [{"code": 0, "message": "Generic failure"}]})}},
+        # Sidebar GraphQL failure is not the primary op and must not become a platform block.
+        {**base_case, "events": ev("r1", "SidebarUserRecommendations", 403)},
+        # Real extracted tweets win even if another primary request later failed.
+        {**base_case, "events": ev("r1", "SearchTimeline", 403),
+         "children": [tweet_article("alice", "777", "loaded tweet")]},
+    ]
+    out = run_cases(tmp_path, cases)
+    assert out[0] == {"error": "RATE_LIMITED"}
+    assert out[1] == {"error": "RATE_LIMITED"}
+    assert out[2] == {"error": "NEED_LOGIN"}
+    assert out[3] == {"rows": []}
+    assert out[4] == {"rows": []}
+    assert "error" not in out[5] and out[5]["rows"][0]["raw"]["tweet_id"] == "777"
