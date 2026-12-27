@@ -311,7 +311,9 @@ def doctor() -> dict:
             if not backend:
                 continue
             code = check.get("codes", {}).get(action)
-            status = "available" if passed else "needs_login" if code == NEED_LOGIN else "broken"
+            status = "available" if passed else {
+                NEED_LOGIN: "needs_login", "RATE_LIMITED": "cooldown",
+            }.get(code, "broken")
             hint = login_hint(ch.name, backend) if code == NEED_LOGIN else DEFAULT_HINTS.get(code, "")
             if code == NEED_SETUP:
                 port = check["evidence"][action].get("conflicting_port")

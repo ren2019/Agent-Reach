@@ -82,17 +82,39 @@ def test_github_check_keeps_selected_error_with_its_backend(monkeypatch):
     assert (row["backend"], row["code"]) == ("gh", "TIMEOUT")
 
 
-def test_cooldown_is_not_a_failed_route(monkeypatch, capsys):
+@pytest.mark.parametrize("text", [True, False])
+def test_rate_limit_then_full_check_during_cooldown(monkeypatch, capsys, text):
     gh = Mock(side_effect=ReachError("RATE_LIMITED", "slow down"))
     monkeypatch.setattr(type(manage._channel("github")), "_gh_search", gh)
-    manage.run_checks(["github"], search_only=True)
-    manage.run_checks(["github"], search_only=True)
+    monkeypatch.setenv("AGENT_REACH_NO_CLOUD_HINT", "1")
+
+    def run(*args):
+        cli.main([*args, "--text"] if text else list(args))
+        output = capsys.readouterr().out
+        return output if text else json.loads(output)
+
+    first = run("check", "github", "--search")
+    doctor = run("doctor")
+    second = run("check", "github")
+    during = run("doctor")
     assert gh.call_count == 1
-    result = manage.doctor()
-    assert next(c for c in result["channels"] if c["channel"] == "github")["status"] == "cooldown"
-    assert not result["recent_checks"]
-    cli.main(["doctor", "--text"])
-    assert "github.search/None" not in capsys.readouterr().out
+    if text:
+        assert "github search [gh]" in first and "RATE_LIMITED" in first
+        assert "cooldown" in next(line for line in doctor.splitlines() if "github.search/gh" in line)
+        assert "[None]" not in second and "[gh]" not in second
+        for action in ("search", "read"):
+            assert f"SKIP  github {action} [cooldown]" in second
+        assert "cooldown" in during and "github.search/" not in during
+    else:
+        assert first["schema_version"] == second["schema_version"] == 1
+        assert first["results"][0]["backend"] == "gh"
+        row, = doctor["result"]["recent_checks"]
+        assert (row["backend"], row["status"], row["code"]) == ("gh", "cooldown", "RATE_LIMITED")
+        assert {r["action"] for r in second["results"]} == {"search", "read"}
+        for r in second["results"]:
+            assert r["backend"] is None and not r["attempts"] and r["error"]["code"] == "RATE_LIMITED"
+        assert not during["result"]["recent_checks"]
+        assert next(c for c in during["result"]["channels"] if c["channel"] == "github")["status"] == "cooldown"
 
 
 def test_native_login(monkeypatch):
