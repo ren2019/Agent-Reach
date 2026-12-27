@@ -250,7 +250,7 @@ def _dependencies(channels) -> list:
     """Inspect executables and local metadata only. Presence is not a live pass."""
     from . import bridge
 
-    affected = {}
+    affected: dict[str, list[str]] = {}
     requirements = {
         "ego": ("ego-browser",), "opencli": ("opencli", "node", "chrome"),
         "gh": ("gh",), "bili-cli": ("bili",), "boss-agent-cli": ("boss", "chrome"),
