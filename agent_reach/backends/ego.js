@@ -387,7 +387,31 @@ async function twitterRun(action, url, limit) {
   return out.rows;
 }
 
+function wechatExtract(url) {
+  const body = document.querySelector("#js_content");
+  const title = document.querySelector("#activity-name, .rich_media_title")?.innerText.trim();
+  const text = body?.innerText.trim();
+  if (/完成验证后即可继续访问/.test(document.body.innerText) ||
+      (/环境异常/.test(document.body.innerText) && (!title || !text || text === "环境异常")))
+    return {gate: "PLATFORM_BLOCKED"};
+  if (location.hostname !== "mp.weixin.qq.com" || !title || !text) return {rows: []};
+  const images = [...body.querySelectorAll("img")].map(img =>
+    [img.dataset.src, img.currentSrc, img.src].find(src => /^https?:\/\//i.test(src)) || null);
+  return {rows: [{url, title, text, raw: {images, image_count: images.length,
+    missing_image_urls: images.filter(src => !src).length, content_scope: "js_content"}}]};
+}
+
 async function run() {
+  if (site === "wechat") {
+    await gotoDomContent(page, url);
+    try {
+      await page.waitForFunction(() => document.querySelector("#js_content")?.innerText.trim() ||
+        /完成验证后即可继续访问|环境异常/.test(document.body.innerText), null, {timeout: 5000});
+    } catch { /* Check the final DOM for a verification gate. */ }
+    const out = await page.evaluate(wechatExtract, url);
+    if (out.gate) throw Error(out.gate);
+    return out.rows;
+  }
   if (site === "reddit") return redditRun(action, url, limit);
   if (site === "twitter") return twitterRun(action, url, limit);
   const video = action === "subtitle";

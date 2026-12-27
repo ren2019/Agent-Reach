@@ -11,6 +11,9 @@ import re
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
+
+from agent_reach.backends import ego
 
 from agent_reach.runtime.result import (
     BAD_INPUT,
@@ -39,6 +42,17 @@ _EXA_LIMIT_RE = re.compile(
     r"(?:out of|insufficient|exhausted).{0,20}credits?",
     re.IGNORECASE,
 )
+
+
+def is_wechat_article(target: str) -> bool:
+    try:
+        link = urlsplit(normalize_public_http_url(target))
+    except ValueError:
+        return False
+    return link.hostname == "mp.weixin.qq.com" and (
+        (link.path in ("/s", "/s/") and bool(link.query))
+        or bool(re.fullmatch(r"/s/[\w-]+/?", link.path))
+    )
 
 
 def _exa_error(text: str, rpc_code=None) -> ReachError:
@@ -190,6 +204,8 @@ def _jina_target_status(body: str):
 
 
 def _parse_jina(url: str, body: str) -> dict:
+    if is_wechat_article(url) and re.search(r"环境异常|完成验证后即可继续访问", body):
+        raise ReachError(PLATFORM_BLOCKED, "WeChat verification required")
     title = re.search(r"^Title:\s*(.*)$", body, re.M)
     published = re.search(r"^Published Time:\s*(.*)$", body, re.M)
     content = body.split("Markdown Content:", 1)[1] if "Markdown Content:" in body else body
@@ -221,7 +237,7 @@ class WebChannel(Channel):
             "read",
             "Read a web page as clean text",
             (Param("target", "page URL"),),
-            (("jina", "_jina_read"), ("exa", "_exa_read")),
+            (("jina", "_jina_read"), ("exa", "_exa_read"), ("ego", "_wechat_read")),
             live_test={"target": "https://example.com"},
         ),
     )
@@ -230,7 +246,12 @@ class WebChannel(Channel):
         return True  # Fallback — handles any URL
 
     def read(self, url: str, timeout: float = 30) -> str:
-        """通过 Jina Reader 读取网页，返回 Markdown 全文。"""
+        """Read WeChat locally and other pages via Jina Reader."""
+        if is_wechat_article(url):
+            return self._wechat_read(target=url, timeout=timeout)[0]["text"]
+        return self._fetch_jina(url, timeout)
+
+    def _fetch_jina(self, url: str, timeout: float) -> str:
         url = normalize_public_http_url(url)
         jina_url = f"https://r.jina.ai/{url}"
         req = urllib.request.Request(
@@ -253,6 +274,9 @@ class WebChannel(Channel):
         return text
 
     # ── unified entry backends ──
+
+    def _wechat_read(self, *, target: str, timeout: float) -> list:
+        return ego.read("read", _public_url(target), timeout, site="wechat")
 
     def _exa_search(self, *, query: str, limit: int, timeout: float) -> list:
         text = _exa_call("web_search_exa", {"query": query, "objective": query, "numResults": limit}, timeout)
@@ -279,7 +303,8 @@ class WebChannel(Channel):
     def _jina_read(self, *, target: str, timeout: float) -> list:
         url = _public_url(target)
         try:
-            body = self.read(url, timeout=timeout)
+            fetch = self._fetch_jina if is_wechat_article(url) else self.read
+            body = fetch(url, timeout=timeout)
         except RuntimeError as exc:
             raise ReachError(UPSTREAM_BROKEN, str(exc)) from None
         except urllib.error.HTTPError as exc:
@@ -288,6 +313,9 @@ class WebChannel(Channel):
                 # this backend and let `read` fall back to the next reader.
                 raise ReachError(UPSTREAM_BROKEN, "Jina Reader rate limit (HTTP 429)") from None
             raise
+        if is_wechat_article(url):
+            _parse_jina(url, body)
+            raise ReachError(BAD_INPUT, "Jina cannot verify WeChat article DOM and images")
         status = _jina_target_status(body)
         if status in (404, 410):
             # Jina still returns the site's not-found page as content; don't
