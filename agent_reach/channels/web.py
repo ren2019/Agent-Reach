@@ -14,7 +14,6 @@ import urllib.request
 from urllib.parse import urlsplit
 
 from agent_reach.backends import ego
-
 from agent_reach.runtime.result import (
     BAD_INPUT,
     NOT_FOUND,
