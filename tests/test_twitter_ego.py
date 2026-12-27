@@ -159,3 +159,17 @@ def test_opencli_fallback_args_unchanged(monkeypatch):
         ["profile", "OpenAI"],
         ["tweets", "OpenAI", "--limit", "4"],
     ]
+
+
+@pytest.mark.parametrize("backend,target", [("ego", "same Ego profile"), ("opencli", "agent-reach login twitter")])
+def test_login_hint_uses_attempted_backend(ego_cli, monkeypatch, backend, target):
+    from agent_reach.runtime.result import ReachError
+
+    def login_required(**kwargs):
+        raise ReachError("NEED_LOGIN", "expired", hint="wrong browser")
+
+    monkeypatch.setattr(TwitterChannel, f"_{backend}_profile", staticmethod(login_required))
+    out = run_action(TwitterChannel(), "profile", {"username": "OpenAI"}, only_backend=backend)
+    hint = out["error"]["hint"]
+    assert target in hint and "user confirms" in hint and "wrong browser" not in hint
+    assert ("agent-reach login" in hint) == (backend == "opencli")

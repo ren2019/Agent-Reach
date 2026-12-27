@@ -16,6 +16,7 @@ from .clock import Clock, bind
 from .result import (
     BAD_INPUT,
     FINAL_CODES,
+    NEED_LOGIN,
     NEED_SETUP,
     RATE_LIMITED,
     TIMEOUT,
@@ -275,6 +276,12 @@ def run_action(
                 except BaseException as exc:  # noqa: BLE001
                     err = classify(exc)
                     attempts.append({"backend": label, "result": err.code, "message": err.message})
+                    if err.code == NEED_LOGIN and label in {"ego", "opencli"}:
+                        target = ("the same Ego profile (not the OpenCLI browser)" if label == "ego"
+                                  else f"the dedicated OpenCLI browser (`agent-reach login {channel.name}`)")
+                        err.hint = (f"Ask the user to log in to {channel.name} themselves in {target}. "
+                                    "Do not switch backends or request credentials. "
+                                    "Resume only after the user confirms.")
                     errors.append(err)
                     _remember(channel, action_name, label, err)
                     if err.code in FINAL_CODES:

@@ -2,7 +2,7 @@
 name: agent-reach
 description: >
   Read-only access to platform content: search, read posts, view comments, fetch subtitles, stock quotes and jobs.
-  Use when the user mentions or pastes a link from Xiaohongshu, Bilibili, Twitter/X, Reddit,
+  Use when the user mentions or pastes a link from Xiaohongshu (including xhslink.com video transcripts), Bilibili, Twitter/X, Reddit,
   YouTube (subtitles, transcripts), GitHub, V2EX, Xueqiu/stock quotes, LinkedIn/Boss Zhipin jobs,
   Instagram, Facebook or Xiaoyuzhou podcasts; or says "search / look up / read this link" and your built-in
   web search or fetch is unavailable, fails, or misses the body;
@@ -35,6 +35,10 @@ agent-reach <channel> <action> [args]     # e.g. agent-reach bilibili search "ru
 agent-reach read <url>                    # picks the channel from the URL
 ```
 
+## Xiaohongshu video transcripts
+
+For xhslink.com or Xiaohongshu video transcription, captions and post text are insufficient. With authorized access use `ego-browser-use` to save fresh original media from the playable post, then `remio read_file <absolute-media-path>`. Check duration and opening, middle and end against timestamps. Report missing tools, access or coverage. Stop on NEED_LOGIN.
+
 ## Results and errors
 
 - `ok: true` → content in `items`; each has `title / url / author / published_at / text`, upstream data in `raw`.
@@ -43,7 +47,7 @@ agent-reach read <url>                    # picks the channel from the URL
 | error.code | What to do |
 |---|---|
 | `NEED_SETUP` | Missing dependency or key. Run `agent-reach add <channel>` as hinted; for a key, the user provides it, then `agent-reach configure <key>` |
-| `NEED_LOGIN` | Keep existing results and tell the user login is needed; `agent-reach login <channel>` opens the browser and the user logs in themselves. Never log in for them or ask for a password |
+| `NEED_LOGIN` | Keep results. Check the actual NEED_LOGIN entry in `meta.attempts`. For ego ask the user to sign in personally in the same Ego profile. For opencli use the dedicated OpenCLI browser (`agent-reach login <channel>`). Never sign in for them or switch backends. Wait for confirmation before resuming. |
 | `UPSTREAM_BROKEN` | This platform is temporarily not working; `message` is what was reported. Tell the user which platform is unavailable and roughly why, by platform name, without naming tools; run `agent-reach update` once, after they agree, only if the message points to an outdated tool; never retry in a loop |
 | `TIMEOUT` | Check the failed stage and channel status (`agent-reach doctor --text`); do not retry or reopen windows in a loop |
 | `RATE_LIMITED` | The platform rate-limited; Reach paused the channel. Wait `retry_after_seconds`; do not switch backends |
@@ -58,7 +62,7 @@ On `PLATFORM_BLOCKED`, `RATE_LIMITED`, `NEED_LOGIN` or `BUSY`, stop this attempt
 
 All browser channels share one dedicated browser (CloakBrowser preferred, falling back to installed Chrome). It runs headless by default, closes after 10 idle minutes and reopens on the next call. Calls may run in parallel, including from subagents: up to 2 per platform and 4 in total run at once, the rest wait in line, and two searches on the same platform start at least 10 seconds apart.
 
-The first time a site is used, if the user's Chrome is connected to the OpenCLI extension, that site's login is copied once into the dedicated browser and reused afterwards; only that site is copied and the source browser is untouched. Only when the login has expired or there is no source to copy from does the user run `agent-reach login <channel>` and log in themselves. Refreshing, choosing a source and logging out are in [Sessions](references/sessions.md): read it when the user wants to log in, log out or switch accounts, or on `NEED_LOGIN`.
+Only for OpenCLI (not Ego) — the first time a site is used, if the user's Chrome is connected to the OpenCLI extension, that site's login is copied once into the dedicated browser and reused afterwards; only that site is copied and the source browser is untouched. Only when the login has expired or there is no source to copy from does the user run `agent-reach login <channel>` and log in themselves. Refreshing, choosing a source and logging out are in [Sessions](references/sessions.md): read it when the user wants to log in, log out or switch accounts, or on `NEED_LOGIN`.
 
 ## Platform notes
 
@@ -82,7 +86,7 @@ After `agent-reach setup`, show `result.installation_report.markdown` to the use
 |---|---|
 | Add a platform | `agent-reach add <channel>`; dependencies install automatically. Tell the user only what they must do (log in or provide a key) |
 | Remove a platform | `agent-reach remove <channel>` |
-| Log in / login expired | `agent-reach login <channel>`; the user logs in themselves in the window that opens |
+| Log in / login expired | Follow the backend-specific NEED_LOGIN steps above |
 | Log out | `agent-reach logout <channel>` |
 | Status / what works | `agent-reach doctor --text`; for a live test `agent-reach check <channel> --text` |
 | Upgrade / update | `agent-reach update` |

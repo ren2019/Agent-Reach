@@ -2,9 +2,11 @@
 
 用户要登录、退出、换账号，或结果返回 `NEED_LOGIN` 时读这份。
 
-## 专用浏览器
+看 `meta.attempts` 中实际返回 NEED_LOGIN 的记录，不能按渠道默认顺序推断。ego 请用户本人在本次 Ego profile 登录该站，不能用 Reach 登录窗口代替。opencli 请本人在下述专用浏览器登录。其他后端依其提示，来源不明先核实。不代登、不换后端重试，等用户确认后在原路径续办。
 
-- 所有浏览器渠道共用一个专用浏览器配置，和用户日常的 Chrome 分开；程序不关闭、不修改用户的日常浏览器。
+## OpenCLI 专用浏览器
+
+- OpenCLI 浏览器渠道共用一个专用浏览器配置，和用户日常的 Chrome 分开；程序不关闭、不修改用户的日常浏览器。
 - 内核优先 CloakBrowser；下载或安装失败时用本机已装的 Chrome，并记住这个回退，不每次重下。网络修好后可 `agent-reach browser setup --retry-cloak` 重试。
 - `agent-reach add <渠道>` 自动准备 Node、OpenCLI、内核和扩展。工具按本版测试过的版本安装。Windows 上用 Chrome 回退时，可能需要用户点一次"添加至 Chrome"。
 - 默认无头，不弹窗。只有 `agent-reach login <渠道>` 会显示窗口；窗口开着时查询直接用这个窗口，不会收掉它，用户登录期间等用户说登好了再查。窗口关闭后，之后的查询回到无头。

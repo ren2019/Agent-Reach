@@ -2,7 +2,7 @@
 name: agent-reach
 description: >
   只读读取各平台内容：搜索、读帖、看评论、取字幕、查行情和职位。
-  Use when 用户提到或贴出链接：小红书/xiaohongshu、B站/bilibili、Twitter/X、Reddit、
+  Use when 用户提到或贴出链接：小红书/xiaohongshu（含 xhslink.com 视频转写稿）、B站/bilibili、Twitter/X、Reddit、
   YouTube（字幕、转录）、GitHub、V2EX、雪球/股票行情、LinkedIn/Boss直聘 职位、
   Instagram、Facebook、小宇宙播客；或说"帮我搜/看看/读一下这个链接"而自带网页搜索/读取不可用、失败或拿不到正文；
   或要安装、加上/去掉某个平台、登录/退出、看状态、更新、卸载 Agent Reach。
@@ -34,6 +34,10 @@ agent-reach <渠道> <动作> [参数]          # 例：agent-reach xiaohongshu 
 agent-reach read <链接>                   # 按链接自动选渠道
 ```
 
+## 小红书视频转写（含 xhslink.com 短链）
+
+要转写稿时，笔记文案、标题、评论和 read 结果都不能当口播稿。直接读 `ego-browser-use` 技能，在用户授权且视频可播放的同一 Ego profile 中，从该笔记获取原媒体，保存到本次新建的本地路径。不要输出带签名的地址或凭据。用 `remio read_file <媒体绝对路径>` 转写，读取完整的 `data.content`，按原媒体时长核对时间戳、开头、中段和结尾，交付完整稿件。缺少能力、访问受限或有缺段时说明具体缺口，不猜补。遇到 NEED_LOGIN 立即按下表停止。
+
 ## 结果与错误
 
 - `ok: true` → 内容在 `items`，每条有 `title / url / author / published_at / text`，原始数据在 `raw`。
@@ -42,7 +46,7 @@ agent-reach read <链接>                   # 按链接自动选渠道
 | error.code | 怎么办 |
 |---|---|
 | `NEED_SETUP` | 缺依赖或密钥。按提示 `agent-reach add <渠道>`；要密钥时请用户本人提供，再 `agent-reach configure <key>` |
-| `NEED_LOGIN` | 保留已有结果，告诉用户需要登录；`agent-reach login <渠道>` 打开浏览器，由用户本人登录，你绝不代登、不要密码 |
+| `NEED_LOGIN` | 保留结果，看 `meta.attempts` 中实际返回 NEED_LOGIN 的后端。ego 请本人在本次 Ego profile 登录该站，opencli 请本人在 OpenCLI 专用浏览器登录（`agent-reach login <渠道>`）。不代登、不换后端，等用户确认后在原路径续办。 |
 | `UPSTREAM_BROKEN` | 这个平台暂时有问题，`message` 是出错时的原话。用平台名告诉用户哪个平台暂时用不了、大概是什么原因，不说工具名；原话说明工具过时，才在用户同意后跑一次 `agent-reach update`；不循环重试 |
 | `TIMEOUT` | 看失败阶段和渠道状态（`agent-reach doctor --text`）；不反复重试、不反复开窗 |
 | `RATE_LIMITED` | 平台限流，Reach 已暂停该渠道；按 `retry_after_seconds` 等，不换后端 |
@@ -57,7 +61,7 @@ agent-reach read <链接>                   # 按链接自动选渠道
 
 所有浏览器渠道共用一个专用浏览器（优先 CloakBrowser，装不上时用本机 Chrome），默认无头不弹窗，闲置 10 分钟自动关闭，下次调用自动重开。可以并行调用（包括子代理同时查）：同一平台最多同时 2 条，所有平台合计 4 条，多出来的自动排队；同一平台的两次搜索之间至少隔 10 秒。
 
-第一次用某个网站时，如果用户的 Chrome 已连接 OpenCLI 扩展，程序会把该站登录自动复制一次到专用浏览器，之后一直复用；只复制该站，不动原浏览器。登录失效或没有可复制的来源时，才请用户本人 `agent-reach login <渠道>`。刷新、选来源、退出等细节见 [会话与专用浏览器](references/sessions.md)：用户要登录、退出、换账号，或遇到 `NEED_LOGIN` 时读它。
+以下仅适用于 OpenCLI，不影响 Ego profile。第一次用某个网站时，如果用户的 Chrome 已连接 OpenCLI 扩展，程序会把该站登录自动复制一次到专用浏览器，之后一直复用；只复制该站，不动原浏览器。登录失效或没有可复制的来源时，才请用户本人 `agent-reach login <渠道>`。刷新、选来源、退出等细节见 [会话与专用浏览器](references/sessions.md)：用户要登录、退出、换账号，或遇到 `NEED_LOGIN` 时读它。
 
 ## 平台注意
 
@@ -81,7 +85,7 @@ agent-reach read <链接>                   # 按链接自动选渠道
 |---|---|
 | 加上某个平台 | `agent-reach add <渠道>`，依赖自动装好；只告诉用户他必须做的事（登录或提供密钥） |
 | 去掉某个平台 | `agent-reach remove <渠道>` |
-| 登录 / 登录过期 | `agent-reach login <渠道>`，由用户本人在打开的窗口里登录 |
+| 登录 / 登录过期 | 按上方 NEED_LOGIN 分后端处理，渠道表的 login 命令不适用于 Ego |
 | 退出登录 | `agent-reach logout <渠道>` |
 | 看看状态 / 哪些能用 | `agent-reach doctor --text`；要实测跑 `agent-reach check <渠道> --text` |
 | 升级 / 更新 | `agent-reach update` |
