@@ -310,6 +310,16 @@ def _cmd_doctor(args: Sequence[str]) -> int:
         sys.stdout.write("\nTools\n")
         for t in result["tools"]:
             sys.stdout.write(f"{t['tool']:<16} {str(t.get('version') or '?'):<12} {t.get('owner', '')}\n")
+    sys.stdout.write("\nLocal dependencies (presence only, not live checks; only listed routes affected)\n")
+    for row in result["dependencies"]:
+        affected = dict.fromkeys(use.replace(".video/companion", ".video") if use.endswith("/companion")
+                                 else use.split(".")[0] + "/" + use.split("/")[-1] for use in row["affects"])
+        sys.stdout.write(f"{row['status']:<14} {row['program']} {row.get('version', '')} "
+                         f"{row.get('hint', '')} {', '.join(affected)}\n")
+    sys.stdout.write("\nRecent checks (other routes unverified; local dependencies may have changed)\n")
+    for check in result["recent_checks"]:
+        sys.stdout.write(f"{check['status']:<14} {check['channel']}.{check['action']}/{check['backend']} "
+                         f"{check['code'] or ''} {check['hint']}\n")
     return 0
 
 

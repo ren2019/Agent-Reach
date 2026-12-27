@@ -32,6 +32,17 @@ BACKEND_PAUSE_SECONDS = {TIMEOUT: 60, UPSTREAM_BROKEN: 120, NEED_SETUP: 60}
 RATE_LIMIT_SECONDS = 3600
 
 
+def login_hint(channel: str, backend: str) -> str:
+    if backend not in {"ego", "opencli"}:
+        from .result import DEFAULT_HINTS
+
+        return DEFAULT_HINTS[NEED_LOGIN]
+    target = ("the same Ego profile (not the OpenCLI browser)" if backend == "ego"
+              else f"the dedicated OpenCLI browser (`agent-reach login {channel}`)")
+    return (f"Ask the user to log in to {channel} themselves in {target}. "
+            "Do not switch backends or request credentials. Resume only after the user confirms.")
+
+
 def find_action(channel: Channel, name: str) -> Optional[Action]:
     return next((a for a in channel.actions if a.name == name), None)
 
@@ -277,11 +288,7 @@ def run_action(
                     err = classify(exc)
                     attempts.append({"backend": label, "result": err.code, "message": err.message})
                     if err.code == NEED_LOGIN and label in {"ego", "opencli"}:
-                        target = ("the same Ego profile (not the OpenCLI browser)" if label == "ego"
-                                  else f"the dedicated OpenCLI browser (`agent-reach login {channel.name}`)")
-                        err.hint = (f"Ask the user to log in to {channel.name} themselves in {target}. "
-                                    "Do not switch backends or request credentials. "
-                                    "Resume only after the user confirms.")
+                        err.hint = login_hint(channel.name, label)
                     errors.append(err)
                     _remember(channel, action_name, label, err)
                     if err.code in FINAL_CODES:
