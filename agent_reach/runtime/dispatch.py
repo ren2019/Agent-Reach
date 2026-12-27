@@ -33,6 +33,8 @@ RATE_LIMIT_SECONDS = 3600
 
 
 def login_hint(channel: str, backend: str) -> str:
+    if backend == "bili-cli" and channel == "bilibili":
+        return "Ask the user to run `agent-reach login bilibili` themselves. Resume only after the user confirms."
     if backend not in {"ego", "opencli"}:
         from .result import DEFAULT_HINTS
 

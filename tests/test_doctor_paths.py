@@ -1,10 +1,12 @@
 """Offline path diagnostics, without a package manager or live browser."""
 import json
 import subprocess
+from unittest.mock import Mock
 
 import pytest
 
 from agent_reach.runtime import bridge, cli, dispatch, manage, state, tools
+from agent_reach.runtime.result import ReachError
 
 
 def test_empty_path_is_read_only(monkeypatch, capsys):
@@ -41,7 +43,7 @@ def test_ego_evidence_independent_of_opencli_and_remio(monkeypatch, capsys, code
     monkeypatch.setattr(dispatch, "run_action", lambda *a, **k: {
         "ok": not code, "items": [] if code else [{}], "backend": "ego" if not code else None,
         "error": {"code": code, "message": "fixture"} if code else None,
-        "meta": {"attempts": [{"backend": "ego"}], "elapsed_ms": 1},
+        "meta": {"attempts": [{"backend": "ego", "result": code, "message": "fixture"}], "elapsed_ms": 1},
     })
     manage.run_checks(["xiaohongshu"], search_only=True)
     row, = manage.doctor()["recent_checks"]
@@ -61,10 +63,49 @@ def test_login_matches_last_failed_backend(monkeypatch):
     def fail(*args, only_backend, **kwargs):
         code = "TIMEOUT" if only_backend == "ego" else "NEED_LOGIN"
         return {"ok": False, "items": [], "error": {"code": code, "message": "fixture"},
-                "meta": {"attempts": [{"backend": only_backend}], "elapsed_ms": 1}}
+                "meta": {"attempts": [{"backend": only_backend, "result": code, "message": "fixture"}], "elapsed_ms": 1}}
 
     monkeypatch.setattr(dispatch, "run_action", fail)
     manage.run_checks(["xiaohongshu"])
     row, = manage.doctor()["recent_checks"]
     assert row["backend"] == "opencli" and row["status"] == "needs_login"
     assert "agent-reach login xiaohongshu" in row["hint"]
+
+
+def test_github_check_keeps_selected_error_with_its_backend(monkeypatch):
+    channel = type(manage._channel("github"))
+    gh = Mock(side_effect=ReachError("TIMEOUT", "gh failure"))
+    monkeypatch.setattr(channel, "_gh_search", gh)
+    monkeypatch.setattr(channel, "_api_search", Mock(side_effect=ReachError("UPSTREAM_BROKEN", "api failure")))
+    manage.run_checks(["github"], search_only=True)
+    row, = manage.doctor()["recent_checks"]
+    assert (row["backend"], row["code"]) == ("gh", "TIMEOUT")
+
+
+def test_cooldown_is_not_a_failed_route(monkeypatch, capsys):
+    gh = Mock(side_effect=ReachError("RATE_LIMITED", "slow down"))
+    monkeypatch.setattr(type(manage._channel("github")), "_gh_search", gh)
+    manage.run_checks(["github"], search_only=True)
+    manage.run_checks(["github"], search_only=True)
+    assert gh.call_count == 1
+    result = manage.doctor()
+    assert next(c for c in result["channels"] if c["channel"] == "github")["status"] == "cooldown"
+    assert not result["recent_checks"]
+    cli.main(["doctor", "--text"])
+    assert "github.search/None" not in capsys.readouterr().out
+
+
+def test_native_login(monkeypatch):
+    monkeypatch.setattr(tools, "present", lambda name: True)
+    monkeypatch.setattr(type(manage._channel("bilibili")), "_cli_search",
+                        Mock(side_effect=ReachError("NEED_LOGIN", "expired")))
+    manage.run_checks(["bilibili"], search_only=True)
+    result = manage.doctor()
+    channel = next(c for c in result["channels"] if c["channel"] == "bilibili")
+    assert "agent-reach login bilibili" in channel["hint"]
+    assert "agent-reach login bilibili" in result["recent_checks"][0]["hint"]
+
+
+def test_github_dependency(tmp_path):
+    manage._write_copy(tmp_path, manage.render_skill("zh"))
+    assert "`gh`" in (tmp_path / "references/dependencies.md").read_text("utf-8")

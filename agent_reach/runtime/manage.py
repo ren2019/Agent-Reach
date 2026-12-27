@@ -166,7 +166,11 @@ def run_checks(names: Optional[List[str]] = None, timeout: float = 60.0, search_
             backends = [(None, None)] if search_only else action.backends
             for label, _ in backends:
                 out = run_action(ch, action.name, dict(action.live_test), timeout=timeout, only_backend=label)
-                label = out.get("backend") or label or (out["meta"]["attempts"][-1]["backend"] if out["meta"]["attempts"] else None)
+                label = out.get("backend")
+                if out["error"]:
+                    label = next((a["backend"] for a in out["meta"]["attempts"]
+                                  if not a.get("skipped") and a["result"] == out["error"]["code"]
+                                  and a.get("message") == out["error"]["message"]), None)
                 passed = bool(out["ok"] and out["items"])
                 err = out["error"] or (None if passed else {"code": "EMPTY", "message": "succeeded but returned no items"})
                 results.append({
@@ -298,6 +302,8 @@ def doctor() -> dict:
         current = fresh_actions(ch.name, check)
         for action, passed in current.items():
             backend = check["evidence"][action].get("backend")
+            if not backend:
+                continue
             code = check.get("codes", {}).get(action)
             status = "available" if passed else "needs_login" if code == NEED_LOGIN else "broken"
             hint = login_hint(ch.name, backend) if code == NEED_LOGIN else DEFAULT_HINTS.get(code, "")
