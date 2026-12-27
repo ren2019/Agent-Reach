@@ -34,6 +34,11 @@ def launch_spec() -> tuple[list[str], str]:
     node = tools.resolve("node")
     if not exe or not node:
         raise ReachError(NEED_SETUP, "Run agent-reach add CHANNEL to install Node and OpenCLI")
+    daemon, version = package_info(exe)
+    return [node, daemon], version
+
+
+def package_info(exe: str) -> tuple[str, str]:
     resolved = Path(exe).resolve()
     # npm on Windows uses a .cmd shim beside node_modules; POSIX uses a symlink.
     candidates = [*resolved.parents, Path(exe).parent / "node_modules" / "@jackwener" / "opencli"]
@@ -41,7 +46,7 @@ def launch_spec() -> tuple[list[str], str]:
         daemon = root / "dist" / "src" / "daemon.js"
         package = root / "package.json"
         if daemon.is_file() and package.is_file():
-            return [node, str(daemon)], str(json.loads(package.read_text("utf-8"))["version"])
+            return str(daemon), str(json.loads(package.read_text("utf-8"))["version"])
     raise ReachError(NEED_SETUP, "Unsupported OpenCLI package layout; reinstall official OpenCLI")
 
 

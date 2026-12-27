@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -204,6 +205,11 @@ def run_checks(names: Optional[List[str]] = None, timeout: float = 60.0, search_
                     evidence[action] = {"backend": best["backend"], "at": state.now(),
                                         "item_count": best["item_count"], "verified": best["verified"],
                                         "fingerprint": signatures[ch.name], "access": best.get("access")}
+                    if best["backend"] == "opencli" and failed.get(action) == NEED_SETUP:
+                        conflict = re.fullmatch(r"Port ([0-9]{1,5}) belongs to an unmanaged browser",
+                                                best["error"]["message"])
+                        if conflict:
+                            evidence[action]["conflicting_port"] = int(conflict[1])
                 data["checks"][ch.name] = {"at": state.now(), "actions": {**previous, **actions},
                                            "codes": {**{a: code for a, code in old.get("codes", {}).items() if a not in actions}, **failed},
                                            "previous": previous, "scope": "search" if search_only else "all",
@@ -274,10 +280,10 @@ def _dependencies(channels) -> list:
         row = {"program": name, "affects": uses, "status": "unverified" if found else "missing"}
         if found and name != "chrome" and not os.access(found, os.X_OK):
             row.update(status="broken", hint="Program is not executable.")
-        elif name == "opencli" and found and tools.resolve("node"):
+        elif name == "opencli" and isinstance(found, str):
             rule = tools.TOOLS[name]
             try:
-                _, version = bridge.launch_spec()
+                _, version = bridge.package_info(found)
                 if not isinstance(version, str) or not tools._version_tuple(version):
                     raise ValueError
             except (ReachError, OSError, ValueError, KeyError, TypeError):
@@ -307,6 +313,11 @@ def doctor() -> dict:
             code = check.get("codes", {}).get(action)
             status = "available" if passed else "needs_login" if code == NEED_LOGIN else "broken"
             hint = login_hint(ch.name, backend) if code == NEED_LOGIN else DEFAULT_HINTS.get(code, "")
+            if code == NEED_SETUP:
+                port = check["evidence"][action].get("conflicting_port")
+                hint = (f"Port {port} belongs to an unmanaged browser. Leave it open and ask the user "
+                        "before running `agent-reach configure browser-port <free-port>`."
+                        if isinstance(port, int) else "Check the selected backend configuration and prerequisites.")
             routes.append({"channel": ch.name, "action": action, "backend": backend,
                            "status": status, "code": code, "hint": hint})
         channels.append({"channel": ch.name, "level": ch.level, **channel_status(ch, data),

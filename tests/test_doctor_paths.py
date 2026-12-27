@@ -31,7 +31,7 @@ def test_offline_opencli_metadata(monkeypatch, version, status):
     import sys
 
     monkeypatch.setattr(tools, "resolve", lambda name: sys.executable)
-    monkeypatch.setattr(bridge, "launch_spec", lambda: ([], version))
+    monkeypatch.setattr(bridge, "package_info", lambda exe: ("daemon.js", version))
     rows = manage.doctor()["dependencies"]
     assert next(r for r in rows if r["program"] == "opencli")["status"] == status
 
@@ -109,3 +109,36 @@ def test_native_login(monkeypatch):
 def test_github_dependency(tmp_path):
     manage._write_copy(tmp_path, manage.render_skill("zh"))
     assert "`gh`" in (tmp_path / "references/dependencies.md").read_text("utf-8")
+
+
+def test_incompatible_opencli_without_node(monkeypatch, tmp_path):
+    daemon = tmp_path / "dist/src/daemon.js"
+    daemon.parent.mkdir(parents=True)
+    daemon.touch()
+    (tmp_path / "package.json").write_text('{"version":"1.8.8"}')
+    program = tmp_path / "opencli"
+    program.touch(mode=0o755)
+    monkeypatch.setattr(tools, "resolve", lambda name: str(program) if name == "opencli" else None)
+    rows = {r["program"]: r for r in manage.doctor()["dependencies"]}
+    assert rows["node"]["status"] == "missing"
+    assert rows["opencli"]["status"] == "incompatible"
+    assert rows["opencli"]["version"] == "1.8.8"
+
+
+@pytest.mark.parametrize("message", ["Port 9222 belongs to an unmanaged browser", "private detail"])
+def test_safe_setup_diagnostics(monkeypatch, capsys, message):
+    channel = type(manage._channel("xiaohongshu"))
+    monkeypatch.setattr(channel, "_ego_search", Mock(side_effect=ReachError("NEED_SETUP", "Ego CLI unavailable")))
+    monkeypatch.setattr(channel, "_opencli_search", Mock(side_effect=ReachError("NEED_SETUP", message)))
+    monkeypatch.setattr(dispatch, "_pace_browser", lambda *args: None)
+    manage.run_checks(["xiaohongshu"])
+    row, = manage.doctor()["recent_checks"]
+    assert row["backend"] == "opencli"
+    cli.main(["doctor", "--text"])
+    text = capsys.readouterr().out
+    for output in (row["hint"], text):
+        assert "not installed" not in row["hint"] and "agent-reach doctor" not in output
+        assert "private detail" not in output
+        if message.startswith("Port"):
+            assert "9222" in output and "configure browser-port" in output
+    assert "private detail" not in json.dumps(state.load())
