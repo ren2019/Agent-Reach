@@ -8,6 +8,7 @@ description: >
   或要安装、加上/去掉某个平台、登录/退出、看状态、更新、卸载 Agent Reach。
   不做：发帖、评论、点赞、私信等任何写操作；不替用户登录、不索要密码。
   公开内容优先用 Agent 自带工具，Reach 补缺口。
+compatibility: Use a covering Agent Reach MCP first. Local CLI requires Python 3.10+. Browser and transcription tools are task-specific.
 metadata:
   homepage: https://github.com/Panniantong/Agent-Reach
   version: "{{VERSION}}"
@@ -34,9 +35,11 @@ agent-reach <渠道> <动作> [参数]          # 例：agent-reach xiaohongshu 
 agent-reach read <链接>                   # 按链接自动选渠道
 ```
 
+本地安装或排查缺失能力时看[按任务确认依赖](references/dependencies.md)。配套程序和技能按需使用，不作为加载条件。
+
 ## 小红书视频转写（含 xhslink.com 短链）
 
-要转写稿时，笔记文案、标题、评论和 read 结果都不能当口播稿。直接读 `ego-browser-use` 技能，在用户授权且视频可播放的同一 Ego profile 中，从该笔记获取原媒体，保存到本次新建的本地路径。不要输出带签名的地址或凭据。用 `remio read_file <媒体绝对路径>` 转写，读取完整的 `data.content`，按原媒体时长核对时间戳、开头、中段和结尾，交付完整稿件。缺少能力、访问受限或有缺段时说明具体缺口，不猜补。遇到 NEED_LOGIN 立即按下表停止。
+要转写稿时，笔记文案、标题、评论和 read 结果都不能当口播稿。直接读 `ego-browser-use` 技能。默认在当前设备（包括 Mac mini）用本机 `ego-browser`，只有用户明确要求远程浏览时才使用远程入口，不自行调用 Air 或 SSH。在用户授权且视频可播放的同一 Ego profile 中，从该笔记获取原媒体，保存到本次新建的本地路径。不要输出带签名的地址或凭据。用 `remio read_file <媒体绝对路径>` 转写，读取完整的 `data.content`，按原媒体时长核对时间戳、开头、中段和结尾，交付完整稿件。缺少能力、访问受限或有缺段时说明具体缺口，不猜补。遇到 NEED_LOGIN 立即按下表停止。
 
 ## 结果与错误
 

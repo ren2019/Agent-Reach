@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,7 +22,8 @@ from agent_reach import __version__
 from agent_reach.utils.paths import home_dir
 
 from . import state, tools, update_notice
-from .result import BAD_INPUT, NEED_SETUP, UPSTREAM_BROKEN, ReachError
+from .dispatch import login_hint
+from .result import BAD_INPUT, DEFAULT_HINTS, NEED_LOGIN, NEED_SETUP, UPSTREAM_BROKEN, ReachError
 
 REPO = update_notice.REPO
 CHECK_FRESH_SECONDS = 24 * 3600
@@ -165,7 +167,11 @@ def run_checks(names: Optional[List[str]] = None, timeout: float = 60.0, search_
             backends = [(None, None)] if search_only else action.backends
             for label, _ in backends:
                 out = run_action(ch, action.name, dict(action.live_test), timeout=timeout, only_backend=label)
-                label = out.get("backend") or label or (out["meta"]["attempts"][-1]["backend"] if out["meta"]["attempts"] else None)
+                label = out.get("backend")
+                if out["error"]:
+                    label = next((a["backend"] for a in out["meta"]["attempts"]
+                                  if not a.get("skipped") and a["result"] == out["error"]["code"]
+                                  and a.get("message") == out["error"]["message"]), None)
                 passed = bool(out["ok"] and out["items"])
                 err = out["error"] or (None if passed else {"code": "EMPTY", "message": "succeeded but returned no items"})
                 results.append({
@@ -179,27 +185,31 @@ def run_checks(names: Optional[List[str]] = None, timeout: float = 60.0, search_
                 if err and err["code"] in {"PLATFORM_BLOCKED", "RATE_LIMITED", "NEED_LOGIN"}:
                     break
     by_action: Dict[tuple, bool] = {}
-    codes: Dict[tuple, str] = {}
     for r in results:
         key = (r["channel"], r["action"])
         by_action[key] = by_action.get(key, False) or r["passed"]
-        if not r["passed"] and key not in codes:
-            codes[key] = r["error"]["code"]
     signatures = {ch.name: fingerprint(ch.name) for ch in selected}
     def save_checks(data):
         for ch in selected:
             actions = {a: ok for (c, a), ok in by_action.items() if c == ch.name}
             if actions:
-                failed = {a: codes[(ch.name, a)] for a, ok in actions.items() if not ok}
+                failed = {}
                 old = data["checks"].get(ch.name, {})
                 previous = old.get("actions", {})
                 evidence = dict(old.get("evidence", {}))
                 for action in actions:
                     matches = [r for r in results if r["channel"] == ch.name and r["action"] == action]
                     best = next((r for r in matches if r["verified"]), next((r for r in matches if r["passed"]), matches[-1]))
+                    if not best["passed"]:
+                        failed[action] = best["error"]["code"]
                     evidence[action] = {"backend": best["backend"], "at": state.now(),
                                         "item_count": best["item_count"], "verified": best["verified"],
                                         "fingerprint": signatures[ch.name], "access": best.get("access")}
+                    if best["backend"] == "opencli" and failed.get(action) == NEED_SETUP:
+                        conflict = re.fullmatch(r"Port ([0-9]{1,5}) belongs to an unmanaged browser",
+                                                best["error"]["message"])
+                        if conflict:
+                            evidence[action]["conflicting_port"] = int(conflict[1])
                 data["checks"][ch.name] = {"at": state.now(), "actions": {**previous, **actions},
                                            "codes": {**{a: code for a, code in old.get("codes", {}).items() if a not in actions}, **failed},
                                            "previous": previous, "scope": "search" if search_only else "all",
@@ -231,8 +241,9 @@ def channel_status(ch, data: dict) -> dict:
         if failed:
             codes = check.get("codes", {})
             if all(codes.get(a) == "NEED_LOGIN" for a in failed):
+                hints = [login_hint(ch.name, check["evidence"][a].get("backend")) for a in failed]
                 return {"status": "needs_login", "problems": [f"needs login for: {', '.join(failed)}"],
-                        "hint": f"agent-reach login {ch.name}", "checked_at": check["at"]}
+                        "hint": " ".join(dict.fromkeys(hints)), "checked_at": check["at"]}
             if all(codes.get(a) == "RATE_LIMITED" for a in failed):
                 return {"status": "cooldown", "problems": [f"rate limited: {', '.join(failed)}"],
                         "checked_at": check["at"]}
@@ -245,19 +256,78 @@ def channel_status(ch, data: dict) -> dict:
     return {"status": "unverified", "problems": [], "hint": f"agent-reach check {ch.name}"}
 
 
+def _dependencies(channels) -> list:
+    """Inspect executables and local metadata only. Presence is not a live pass."""
+    from . import bridge
+
+    affected: dict[str, list[str]] = {}
+    requirements = {
+        "ego": ("ego-browser",), "opencli": ("opencli", "node", "chrome"),
+        "gh": ("gh",), "bili-cli": ("bili",), "boss-agent-cli": ("boss", "chrome"),
+        "whisper": ("ffmpeg",), "groq-whisper": ("ffmpeg",),
+    }
+    for ch in channels:
+        for action in ch.actions:
+            for backend, _ in action.backends:
+                for name in requirements.get(backend, ()):
+                    affected.setdefault(name, []).append(f"{ch.name}.{action.name}/{backend}")
+    for name in ("ego-browser", "remio"):
+        affected.setdefault(name, []).append("xiaohongshu.video/companion")
+
+    rows = []
+    for name, uses in affected.items():
+        found = tools.present("chrome") if name == "chrome" else tools.resolve(name)
+        row = {"program": name, "affects": uses, "status": "unverified" if found else "missing"}
+        if found and name != "chrome" and not os.access(found, os.X_OK):
+            row.update(status="broken", hint="Program is not executable.")
+        elif name == "opencli" and isinstance(found, str):
+            rule = tools.TOOLS[name]
+            try:
+                _, version = bridge.package_info(found)
+                if not isinstance(version, str) or not tools._version_tuple(version):
+                    raise ValueError
+            except (ReachError, OSError, ValueError, KeyError, TypeError):
+                row.update(status="broken", hint="Cannot read the OpenCLI daemon or package version.")
+            else:
+                row["version"] = version
+                if not tools.allowed(rule, version):
+                    row.update(status="incompatible", hint=f"Requires >= {rule.floor}, excluding {', '.join(rule.exclude)}.")
+        rows.append(row)
+    return rows
+
+
 def doctor() -> dict:
     """Status of every channel from local state only (no network); `check` runs the live tests."""
     data = state.load()
     channels = []
     registered = _channels()
+    dependencies = _dependencies(registered)
+    routes = []
     for ch in registered:
         check = data["checks"].get(ch.name)
         current = fresh_actions(ch.name, check)
+        for action, passed in current.items():
+            backend = check["evidence"][action].get("backend")
+            if not backend:
+                continue
+            code = check.get("codes", {}).get(action)
+            status = "available" if passed else {
+                NEED_LOGIN: "needs_login", "RATE_LIMITED": "cooldown",
+            }.get(code, "broken")
+            hint = login_hint(ch.name, backend) if code == NEED_LOGIN else DEFAULT_HINTS.get(code, "")
+            if code == NEED_SETUP:
+                port = check["evidence"][action].get("conflicting_port")
+                hint = (f"Port {port} belongs to an unmanaged browser. Leave it open and ask the user "
+                        "before running `agent-reach configure browser-port <free-port>`."
+                        if isinstance(port, int) else "Check the selected backend configuration and prerequisites.")
+            routes.append({"channel": ch.name, "action": action, "backend": backend,
+                           "status": status, "code": code, "hint": hint})
         channels.append({"channel": ch.name, "level": ch.level, **channel_status(ch, data),
                          "regressed": regressed({**check, "actions": current}) if check and current else False})
     from .onboarding import capability_summary
 
     return {"version": __version__, "channels": channels, "tools": tools.recorded(),
+            "dependencies": dependencies, "recent_checks": routes,
             "capability_summary": capability_summary(registered, channels)}
 
 

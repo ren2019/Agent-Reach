@@ -271,13 +271,22 @@ def _cmd_check(args: Sequence[str]) -> int:
         return _bad_input(None, "check", err.message)
     if ns.text:
         by_action: Dict[tuple, bool] = {}
+        skipped = 0
         for r in out["results"]:
+            if r["error"] and r["error"]["code"] == "RATE_LIMITED" and r.get("attempts") == []:
+                sys.stdout.write(f"SKIP  {r['channel']} {r['action']} [cooldown]  RATE_LIMITED: {r['error']['message']}\n")
+                skipped += 1
+                continue
             mark = "PASS" if r["passed"] else "FAIL"
             why = "" if r["passed"] else f"  {r['error']['code']}: {r['error']['message']}"
-            sys.stdout.write(f"{mark}  {r['channel']} {r['action']} [{r['backend']}] {r['elapsed_ms']}ms{why}\n")
+            backend = f" [{r['backend']}]" if r["backend"] else ""
+            sys.stdout.write(f"{mark}  {r['channel']} {r['action']}{backend} {r['elapsed_ms']}ms{why}\n")
             key = (r["channel"], r["action"])
             by_action[key] = by_action.get(key, False) or r["passed"]
-        sys.stdout.write(f"\n{sum(by_action.values())}/{len(by_action)} actions working\n")
+        if by_action:
+            sys.stdout.write(f"\n{sum(by_action.values())}/{len(by_action)} actions working\n")
+        if skipped:
+            sys.stdout.write(f"{skipped} skipped during cooldown\n")
         if _SHOW_NOTICE and not out["ok"]:
             from .cloud_hint import format_text_tip, maybe_hint_for_payload
 
@@ -310,6 +319,16 @@ def _cmd_doctor(args: Sequence[str]) -> int:
         sys.stdout.write("\nTools\n")
         for t in result["tools"]:
             sys.stdout.write(f"{t['tool']:<16} {str(t.get('version') or '?'):<12} {t.get('owner', '')}\n")
+    sys.stdout.write("\nLocal dependencies (presence only, not live checks; only listed routes affected)\n")
+    for row in result["dependencies"]:
+        affected = dict.fromkeys(use.replace(".video/companion", ".video") if use.endswith("/companion")
+                                 else use.split(".")[0] + "/" + use.split("/")[-1] for use in row["affects"])
+        sys.stdout.write(f"{row['status']:<14} {row['program']} {row.get('version', '')} "
+                         f"{row.get('hint', '')} {', '.join(affected)}\n")
+    sys.stdout.write("\nRecent checks (other routes unverified; local dependencies may have changed)\n")
+    for check in result["recent_checks"]:
+        sys.stdout.write(f"{check['status']:<14} {check['channel']}.{check['action']}/{check['backend']} "
+                         f"{check['code'] or ''} {check['hint']}\n")
     return 0
 
 

@@ -9,6 +9,7 @@ description: >
   or wants to install, add/remove a platform, log in/out, check status, update or uninstall Agent Reach.
   Does not: post, comment, like, message or any other write; never logs in for the user or asks for passwords.
   Prefer your own tools for public content; Reach fills the gaps.
+compatibility: Use a covering Agent Reach MCP first. Local CLI requires Python 3.10+. Browser and transcription tools are task-specific.
 metadata:
   homepage: https://github.com/Panniantong/Agent-Reach
   version: "{{VERSION}}"
@@ -35,9 +36,11 @@ agent-reach <channel> <action> [args]     # e.g. agent-reach bilibili search "ru
 agent-reach read <url>                    # picks the channel from the URL
 ```
 
+For local setup or missing tools see [dependencies by capability](references/dependencies.md). Optional tools do not gate loading.
+
 ## Xiaohongshu video transcripts
 
-For xhslink.com or Xiaohongshu video transcription, captions and post text are insufficient. With authorized access use `ego-browser-use` to save fresh original media from the playable post, then `remio read_file <absolute-media-path>`. Check duration and opening, middle and end against timestamps. Report missing tools, access or coverage. Stop on NEED_LOGIN.
+For xhslink.com or Xiaohongshu video transcription, captions and post text are insufficient. Use the local ego-browser on the current device, including Mac mini. Only use a remote browser when explicitly requested. With authorized access use `ego-browser-use` to save fresh original media from the playable post, then `remio read_file <absolute-media-path>`. Check duration and opening, middle and end against timestamps. Report missing tools, access or coverage. Stop on NEED_LOGIN.
 
 ## Results and errors
 

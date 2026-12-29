@@ -209,7 +209,7 @@ def tweet_article(user, tid, text, host="x.com", dt="2026-03-01T12:00:00.000Z", 
 def test_ego_js_syntax_and_no_cookie_access():
     source = EGO_JS.read_text(encoding="utf-8")
     proc = subprocess.run([NODE, "--input-type=module", "--check"],
-                          input=source, capture_output=True, text=True, timeout=15)
+                          input=source, capture_output=True, encoding="utf-8", timeout=15)
     assert proc.returncode == 0, proc.stderr
     for forbidden in ("document.cookie", "getCookies", "Network.getCookies", "Storage.getCookies"):
         assert forbidden not in source
