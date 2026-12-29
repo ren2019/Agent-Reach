@@ -126,3 +126,51 @@ def test_noncanonical_never_sent(monkeypatch, suffix):
     with pytest.raises(ReachError):
         channel.read(target)
     assert not sent
+
+
+@pytest.mark.parametrize("host", ["mp。weixin.qq.com", "ｍp.weixin.qq.com", "ｍp｡weixin．qq.com。", "m\u200bp.weixin.qq.com"])
+@pytest.mark.parametrize("entry", ["read", "web", "legacy", "jina", "exa", "fallback"])
+def test_equivalent_hosts_never_sent(monkeypatch, capsys, host, entry):
+    from agent_reach.runtime import cli
+
+    target = f"https://{host}/s?mid=1"
+    sent = []
+
+    def capture(*args, **kwargs):
+        sent.append(True)
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(WebChannel, "_fetch_jina", capture)
+    monkeypatch.setattr("agent_reach.channels.web._exa_call", capture)
+    if entry in ("read", "web"):
+        cli.main(["read", target] if entry == "read" else ["web", "read", target])
+        result = json.loads(capsys.readouterr().out)
+    elif entry == "legacy":
+        with pytest.raises(ReachError):
+            WebChannel().read(target)
+        assert not sent
+        return
+    else:
+        result = run_action(WebChannel(), "read", {"target": target},
+                            only_backend=None if entry == "fallback" else entry)
+    assert not sent
+    assert result["error"]["code"] == "BAD_INPUT"
+
+
+def test_unrelated_idn_preserves_fallback(monkeypatch):
+    target = "https://例子.测试/s?mid=1"
+    calls = []
+
+    def fail(url, timeout):
+        calls.append(url)
+        raise RuntimeError("offline")
+
+    def answer(tool, arguments, timeout):
+        calls.extend(arguments["urls"])
+        return "article"
+
+    monkeypatch.setattr(WebChannel, "_fetch_jina", staticmethod(fail))
+    monkeypatch.setattr("agent_reach.channels.web._exa_call", answer)
+    result = run_action(WebChannel(), "read", {"target": target})
+    assert result["ok"] and result["backend"] == "exa"
+    assert calls == [target, target]

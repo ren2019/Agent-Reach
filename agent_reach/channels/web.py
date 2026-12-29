@@ -13,6 +13,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from idna import IDNAError, uts46_remap
+
 from agent_reach.backends import ego
 from agent_reach.runtime.result import (
     BAD_INPUT,
@@ -47,8 +49,13 @@ def _check_wechat_url(url: str) -> None:
     # Reject ambiguous spellings before a public reader can receive the query.
     link = urlsplit(url)
     host = link.hostname or ""
-    if host.rstrip(".") == "mp.weixin.qq.com" and (
-        host.endswith(".") or "%" in link.path or "//" in link.path
+    # Compare using browser-style IDNA mapping without rewriting unrelated URLs.
+    try:
+        mapped = host if host.isascii() else uts46_remap(host)
+    except IDNAError:
+        raise ReachError(BAD_INPUT, "Invalid international hostname") from None
+    if mapped.rstrip(".") == "mp.weixin.qq.com" and (
+        host != "mp.weixin.qq.com" or "%" in link.path or "//" in link.path
         or any(part in (".", "..") for part in link.path.split("/"))
     ):
         raise ReachError(BAD_INPUT, "Use a canonical WeChat URL")
