@@ -43,6 +43,17 @@ _EXA_LIMIT_RE = re.compile(
 )
 
 
+def _check_wechat_url(url: str) -> None:
+    # Reject ambiguous spellings before a public reader can receive the query.
+    link = urlsplit(url)
+    host = link.hostname or ""
+    if host.rstrip(".") == "mp.weixin.qq.com" and (
+        host.endswith(".") or "%" in link.path or "//" in link.path
+        or any(part in (".", "..") for part in link.path.split("/"))
+    ):
+        raise ReachError(BAD_INPUT, "Use a canonical WeChat URL")
+
+
 def is_wechat_article(target: str) -> bool:
     try:
         link = urlsplit(normalize_public_http_url(target))
@@ -241,11 +252,17 @@ class WebChannel(Channel):
         ),
     )
 
+    def validate_params(self, action: str, params: dict) -> None:
+        if action == "read":
+            _check_wechat_url(_public_url(params["target"]))
+
     def can_handle(self, url: str) -> bool:
         return True  # Fallback — handles any URL
 
     def read(self, url: str, timeout: float = 30) -> str:
         """Read WeChat locally and other pages via Jina Reader."""
+        url = normalize_public_http_url(url)
+        _check_wechat_url(url)
         if is_wechat_article(url):
             return self._wechat_read(target=url, timeout=timeout)[0]["text"]
         return self._fetch_jina(url, timeout)

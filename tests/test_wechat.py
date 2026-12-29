@@ -9,6 +9,7 @@ from agent_reach.backends import ego
 from agent_reach.channels.web import WebChannel, is_wechat_article
 from agent_reach.runtime.dispatch import run_action
 from agent_reach.runtime.manage import render_skill
+from agent_reach.runtime.result import ReachError
 
 URL = "https://mp.weixin.qq.com/s/test_abc-123"
 
@@ -59,26 +60,36 @@ def test_other(url):
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 def test_extract():
-    script = Path(ego.__file__).with_suffix(".js").read_text()
+    script = Path(ego.__file__).with_suffix(".js").read_text(encoding="utf-8")
     extract = script[script.index("function wechatExtract"):script.index("async function run()")]
     code = extract + """
-const location = {hostname: 'mp.weixin.qq.com'};
+const location = new URL('https://mp.weixin.qq.com/s/example');
 const article = {innerText:'文'.repeat(1750), querySelectorAll: () => [
   {dataset:{src:'https://example.org/a'}}, {dataset:{},src:'https://example.org/b'}, {dataset:{}}]};
 const document = {body:{innerText:''}, querySelector: s =>
   s === '#js_content' ? article : {innerText:'Title'}};
 console.log(JSON.stringify(wechatExtract('url')));
+location.pathname = '/other';
+console.log(JSON.stringify(wechatExtract('url')));
+location.pathname = '/s';
+location.search = '?mid=1';
 article.innerText = ' ';
 console.log(JSON.stringify(wechatExtract('url')));
 document.body.innerText = '环境异常';
 console.log(JSON.stringify(wechatExtract('url')));
+location.hostname = 'example.org';
+console.log(JSON.stringify(wechatExtract('url')));
+location.hostname = 'mp.weixin.qq.com';
+location.pathname = '/mp/wappoc_appmsgcaptcha';
+document.body.innerText = '安全验证';
+console.log(JSON.stringify(wechatExtract('url')));
 """
-    output = subprocess.check_output(["node", "-e", code], text=True)
-    full, empty, blocked = map(json.loads, output.splitlines())
+    output = subprocess.check_output(["node", "-e", code], encoding="utf-8")
+    full, other, empty, blocked, external, captcha = map(json.loads, output.splitlines())
     row = full["rows"][0]
     assert len(row["text"]) == 1750 and row["title"] == "Title"
     assert row["raw"]["image_count"] == 3 and row["raw"]["missing_image_urls"] == 1
-    assert empty == {"rows": []}
+    assert (other, empty, external, captcha) == ({"rows": []}, {"rows": []}, {"rows": []}, blocked)
     assert blocked == {"gate": "PLATFORM_BLOCKED"}
 
 
@@ -94,3 +105,24 @@ def test_cli(monkeypatch, capsys, args):
     cli.main(args)
     result = json.loads(capsys.readouterr().out)
     assert result["ok"] and result["backend"] == "ego"
+
+
+@pytest.mark.parametrize("suffix", [".com./s", ".com/./s", ".com/x/../s", ".com/x/%2e./s", ".com/%73"])
+def test_noncanonical_never_sent(monkeypatch, suffix):
+    target = "https://mp.weixin.qq" + suffix + "?mid=1"
+    channel = WebChannel()
+    sent = []
+
+    def capture(*args, **kwargs):
+        sent.append(True)
+        return "unexpected"
+
+    monkeypatch.setattr(channel, "_fetch_jina", capture)
+    monkeypatch.setattr("agent_reach.channels.web._exa_call", capture)
+    for backend in (None, "jina", "exa"):
+        result = run_action(channel, "read", {"target": target}, only_backend=backend)
+        assert not sent
+        assert result["error"]["code"] == "BAD_INPUT"
+    with pytest.raises(ReachError):
+        channel.read(target)
+    assert not sent

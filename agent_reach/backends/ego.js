@@ -388,13 +388,19 @@ async function twitterRun(action, url, limit) {
 }
 
 function wechatExtract(url) {
+  if (location.hostname !== "mp.weixin.qq.com" || !/^https?:$/.test(location.protocol))
+    return {rows: []};
+  if (location.pathname === "/mp/wappoc_appmsgcaptcha")
+    return {gate: "PLATFORM_BLOCKED"};
+  if (!(location.search && /^\/s\/?$/.test(location.pathname)) &&
+      !/^\/s\/[\w-]+\/?$/.test(location.pathname)) return {rows: []};
   const body = document.querySelector("#js_content");
   const title = document.querySelector("#activity-name, .rich_media_title")?.innerText.trim();
   const text = body?.innerText.trim();
   if (/完成验证后即可继续访问/.test(document.body.innerText) ||
       (/环境异常/.test(document.body.innerText) && (!title || !text || text === "环境异常")))
     return {gate: "PLATFORM_BLOCKED"};
-  if (location.hostname !== "mp.weixin.qq.com" || !title || !text) return {rows: []};
+  if (!title || !text) return {rows: []};
   const images = [...body.querySelectorAll("img")].map(img =>
     [img.dataset.src, img.currentSrc, img.src].find(src => /^https?:\/\//i.test(src)) || null);
   return {rows: [{url, title, text, raw: {images, image_count: images.length,
@@ -406,6 +412,7 @@ async function run() {
     await gotoDomContent(page, url);
     try {
       await page.waitForFunction(() => document.querySelector("#js_content")?.innerText.trim() ||
+        location.pathname === "/mp/wappoc_appmsgcaptcha" ||
         /完成验证后即可继续访问|环境异常/.test(document.body.innerText), null, {timeout: 5000});
     } catch { /* Check the final DOM for a verification gate. */ }
     const out = await page.evaluate(wechatExtract, url);
