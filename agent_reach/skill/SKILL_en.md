@@ -1,6 +1,7 @@
 ---
 name: agent-reach
 description: >
+  WeChat Official Account articles (mp.weixin.qq.com/s, local ego-browser-use first).
   Read-only access to platform content: search, read posts, view comments, fetch subtitles, stock quotes and jobs.
   Use when the user mentions or pastes a link from Xiaohongshu (including xhslink.com video transcripts), Bilibili, Twitter/X, Reddit,
   YouTube (subtitles, transcripts), GitHub, V2EX, Xueqiu/stock quotes, LinkedIn/Boss Zhipin jobs,
@@ -20,6 +21,9 @@ metadata:
 One command for every platform: `agent-reach`. Read-only; prints one JSON object by default.
 
 ## Choosing a route
+
+**WeChat overrides the general rules below.** For mp.weixin.qq.com/s?... and /s/… articles, follow local ego-browser-use device, Profile and authorization rules first. Reuse the designated page and space. Clarify ambiguous accounts. With no specific page or account and a unique default Profile, use `agent-reach read "<URL>"`. Skip initial MCP, web_fetch, Jina and screenshots.
+Check title, #js_content text, image count and data-src/src. Report missing text, missing links and unread images. URLs alone do not verify image contents. Reject shells. On verification stop, keep the page for the user and resume there via ego-browser-use only after confirmation. Never retry or switch backends.
 
 1. **Check for Agent Reach MCP first**: before acting, inspect the current session's tool list for mounted `agent-reach` MCP tools (such as `search`, `read`, `creator_inspect`, `people_resolve`, `trend_scan`).
 2. **MCP mounted and covers the target platform → use MCP directly**: call the MCP tools right away. Do **not** announce "using the agent-reach skill", read `references/*.md`, or run local `agent-reach` / `opencli` shell commands.

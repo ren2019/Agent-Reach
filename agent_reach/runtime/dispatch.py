@@ -235,7 +235,16 @@ def run_action(
 
     public_only = only_backend == public_web.BACKEND and bool(action.public_web)
     backends = [b for b in action.backends if only_backend in (None, b[0]) or public_only]
-    if only_backend is None and backends and backends[0][0] == "ego" and not ego.available():
+    if channel.name == "web" and action_name == "read":
+        from agent_reach.channels.web import is_wechat_article
+
+        if is_wechat_article(clean["target"]):
+            # Jina is diagnostic-only when explicitly selected. Never fail over.
+            selected = "jina" if only_backend == "jina" else "ego"
+            backends = [b for b in backends if b[0] == selected]
+        else:
+            backends = [b for b in backends if b[0] != "ego"]
+    elif only_backend is None and backends and backends[0][0] == "ego" and not ego.available():
         backends = backends[1:]
     if not backends:
         return envelope(channel=channel.name, action=action_name, elapsed_ms=elapsed(),

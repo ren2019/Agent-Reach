@@ -1,6 +1,7 @@
 ---
 name: agent-reach
 description: >
+  微信公众号文章、微信长短链接 mp.weixin.qq.com/s（优先本机 ego-browser-use）。
   只读读取各平台内容：搜索、读帖、看评论、取字幕、查行情和职位。
   Use when 用户提到或贴出链接：小红书/xiaohongshu（含 xhslink.com 视频转写稿）、B站/bilibili、Twitter/X、Reddit、
   YouTube（字幕、转录）、GitHub、V2EX、雪球/股票行情、LinkedIn/Boss直聘 职位、
@@ -19,6 +20,9 @@ metadata:
 一个命令读所有平台：`agent-reach`。只读，默认输出一行 JSON。
 
 ## 选路
+
+**微信优先，先于以下通用规则**。公众号文章（mp.weixin.qq.com/s?... 或 /s/…）先读本机 ego-browser-use，遵守其设备、Profile 和授权规则。优先复用本人指定的同一页面和任务空间，账户不明先问。无需指定页面或账户且有唯一默认 Profile 时可用 `agent-reach read "<URL>"`。不要先用 MCP、web_fetch、Jina 或截图。
+核对标题、#js_content 正文、图片数量及 data-src/src。图片链接不代表已读图，说明缺图、未读图和正文缺口。空壳不能当全文。遇环境异常或验证立即停止，保留同页交本人处理，确认后用 ego-browser-use 继续原页，禁止重试或换后端。
 
 1. **先看是否已挂载 Agent Reach MCP**：动手前先检查当前会话工具列表中是否已有 `agent-reach` MCP 工具（如 `search`、`read`、`creator_inspect`、`people_resolve`、`trend_scan` 等）。
 2. **已挂载 MCP 且覆盖目标平台 → 直接走 MCP**：直接调用对应 MCP 工具，**不要**声明"用 agent-reach skill"，也**不要**再去读取 `references/*.md` 或运行本地 `agent-reach` / `opencli` 终端命令。
